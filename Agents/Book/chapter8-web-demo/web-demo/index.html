@@ -1,0 +1,702 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 8 Pipeline Live</title>
+<!-- No external files at all (no CDN, no web font): replays of recorded runs
+     must work fully offline. -->
+<style>
+  :root{
+    color-scheme: light;
+    --navy:#1C3F60; --body:#16283F; --blue:#4C86D4; --accent:#2E5FA3;
+    --fill:#E1ECFF; --rule:#C9DAF8; --muted:#556B84; --ground:#F5F8FD;
+    --gold:#F0A94E; --ok:#357A3C; --ok-fill:#DDF4D7; --no:#B3312F; --no-fill:#FBE3E3;
+    --card:#FFFFFF;
+    --muted-tint:#44586F;   /* grey text on a tinted background: darker than --muted, to stay readable */
+    --mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+  }
+
+  /* ---- one colour per agent ---------------------------------------------
+     The same colour marks an agent in the diagram and on its card below, so
+     the eye can follow it from one to the other.
+       --c  text and outline (dark enough to read on white and on --t)
+       --b  the vivid stripe and the dot
+       --t  the soft fill
+     Red belongs to the risk officer alone: on this page red means refusal.
+     Grey is not used for an agent: grey dashes mean "plain Python, no AI". */
+  [data-agent="fundamentals"]     { --c:#2E5FA3; --b:#4C86D4; --t:#E1ECFF; }  /* blue    */
+  [data-agent="technicals"]       { --c:#0B6F6A; --b:#17A398; --t:#D7F3EF; }  /* teal    */
+  [data-agent="sentiment"]        { --c:#A3246F; --b:#D6409F; --t:#FBE2F0; }  /* magenta */
+  [data-agent="macro"]            { --c:#7A4A21; --b:#A9713F; --t:#F4E6D8; }  /* brown   */
+  [data-agent="portfolio_manager"]{ --c:#5E3BB0; --b:#8A63E0; --t:#ECE4FC; }  /* purple  */
+  [data-agent="risk_officer"]     { --c:#B3312F; --b:#B3312F; --t:#FBE3E3; }  /* red     */
+  [data-agent="bull"]             { --c:#2F7036; --b:#4CA654; --t:#DDF4D7; }  /* green   */
+  [data-agent="bear"]             { --c:#A6480A; --b:#E8641A; --t:#FDE5CF; }  /* orange  */
+  [data-agent="devil"]            { --c:#1C3F60; --b:#1C3F60; --t:#DCE5EE; }  /* navy    */
+  [data-agent="judge"]            { --c:#7A5600; --b:#E6B022; --t:#FFF1C4; }  /* gold    */
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--ground); color:var(--body);
+        font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap{ max-width:1680px; margin:0 auto; padding:0 24px; }
+  code{ font-family:var(--mono); }
+
+  /* ---- header ---------------------------------------------------------- */
+  body > header{ background:var(--navy); color:#fff; padding:22px 0 20px; }
+  body > header h1{ margin:0; font-size:30px; letter-spacing:-.01em; }
+  body > header h1 span{ color:var(--gold); }
+  body > header p{ margin:6px 0 0; color:#C9DAF8; font-size:16px; }
+
+  /* ---- architecture schema --------------------------------------------- */
+  .schema{ background:var(--card); border:1px solid var(--rule); border-radius:14px;
+           margin:22px 0 0; padding:18px 18px 12px; }
+  .schema h2{ margin:0 0 4px; font-size:20px; color:var(--navy); }
+  .schema .lede{ margin:0 0 10px; color:var(--muted); font-size:15px; }
+  .schema-scroll{ overflow-x:auto; }
+  .schema svg{ display:block; width:100%; min-width:1000px; height:auto; }
+  .group{ fill:var(--ground); stroke:var(--rule); stroke-width:1.2; }
+  .gtitle{ font:700 13px var(--mono); fill:var(--muted); letter-spacing:.04em; }
+  /* An agent's box takes its own colours (--c, --b, --t above). The boxes that
+     are not agents (You, yfinance, Committee, Final) fall back to the defaults. */
+  .node .box{ fill:var(--t, #fff); stroke:var(--c, var(--blue)); stroke-width:1.6; transition:fill .3s, stroke-width .3s; }
+  .node .band{ fill:var(--b); }
+  .node.code .box{ fill:var(--ground); stroke:var(--muted); stroke-dasharray:5 4; }
+  .node.io .box{ fill:var(--navy); stroke:var(--navy); }
+  .node .t{ font:700 15px system-ui, sans-serif; fill:var(--c, var(--navy)); }
+  .node .s{ font:12.5px system-ui, sans-serif; fill:var(--muted); }
+  .node[data-agent] .s{ fill:var(--muted-tint); }
+  .node.io .t{ fill:#fff; } .node.io .s{ fill:#C9DAF8; }
+  .node .dot{ fill:transparent; }
+  .node.active .box{ fill:var(--t, var(--fill)); stroke-width:3.5; filter:drop-shadow(0 0 7px var(--b, var(--blue))); }
+  .node.active .dot{ fill:var(--b, var(--blue)); animation:pulse 1s ease-in-out infinite; }
+  .node.done .dot{ fill:var(--c, var(--navy)); }
+  .node.io.done .dot{ fill:var(--gold); }
+  .node.risk.done.veto .box, .node.risk.done.veto .band{ fill:var(--no); }
+  .node.risk.done.veto .t, .node.risk.done.veto .s, .node.risk.done.veto .dot{ fill:#fff; }
+  .edge{ stroke:#9DB3CF; stroke-width:1.6; fill:none; }
+  .edge.dash{ stroke-dasharray:6 5; stroke:var(--muted); }
+  .glabel{ font:600 13px system-ui, sans-serif; fill:var(--accent); }
+  .glabel.muted{ fill:var(--muted); font-weight:500; }
+  /* The veto check between the stages. Its way out to STOP is red, like every
+     refusal on this page. When it stops a run, stage 2 fades: it was never called. */
+  .glabel.no{ fill:var(--no); }
+  .edge.veto{ stroke:var(--no); stroke-dasharray:5 4; }
+  .node.stop .box{ fill:#fff; stroke:var(--no); }
+  .node.stop .t{ fill:var(--no); }
+  .node.stop .dot{ display:none; }
+  .node.stop.done .box{ fill:var(--no); } .node.stop.done .t, .node.stop.done .s{ fill:#fff; }
+  #diagram .s2{ transition:opacity .5s; }
+  #diagram.stopped .s2{ opacity:.25; }
+  #diagram.stopped .edge.veto{ stroke-width:3.2; stroke-dasharray:none; }
+  @keyframes pulse{ 50%{ opacity:.25; } }
+
+  .principles{ display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-top:12px; }
+  .principles div{ border-radius:10px; padding:10px 14px; font-size:15px; background:var(--ground); border:1px solid var(--rule); }
+  .principles b{ display:block; color:var(--navy); font-size:16px; }
+  .principles .limits{ background:var(--no-fill); border-color:#E8B4B3; }
+  .principles .limits b{ color:var(--no); }
+
+  /* ---- the request ------------------------------------------------------ */
+  .ask{ background:var(--card); border:1px solid var(--rule); border-radius:14px; margin:18px 0; padding:18px; }
+  .ask form{ display:flex; gap:10px; }
+  .ask input#q{ flex:1; font:inherit; font-size:22px; padding:12px 16px; border:2px solid var(--rule);
+              border-radius:10px; color:var(--body); min-width:0; text-transform:uppercase; font-family:var(--mono); }
+  .ask input#q::placeholder{ text-transform:none; font-family:system-ui, sans-serif; }
+  .ask input#q:focus{ outline:none; border-color:var(--blue); }
+  button{ font:inherit; cursor:pointer; border-radius:10px; }
+  .go{ font-size:19px; font-weight:700; padding:0 26px; background:var(--navy); color:#fff; border:0; }
+  .go:disabled{ opacity:.45; cursor:default; }
+  .row{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:12px; }
+  .chip{ font-size:15px; padding:6px 12px; background:var(--ground); color:var(--accent); border:1px solid var(--rule); }
+  .chip:hover{ background:var(--fill); }
+  .chip:disabled{ opacity:.45; cursor:default; }
+  .row .lbl{ color:var(--muted); font-size:14px; margin-right:2px; }
+  .row select{ font:inherit; font-size:15px; padding:5px 8px; border-radius:8px; border:1px solid var(--rule); max-width:520px; }
+  .status{ margin-top:12px; font-size:16px; color:var(--muted); min-height:24px; }
+  .status.err{ color:var(--no); font-weight:600; }
+  .follow{ margin-left:auto; font-size:14px; color:var(--muted); }
+
+  /* ---- stages and seat cards -------------------------------------------- */
+  .part{ margin:28px 0 14px; padding:10px 16px; border-radius:10px; background:var(--navy); color:#fff;
+         display:flex; gap:14px; align-items:baseline; flex-wrap:wrap; }
+  .part b{ font-size:20px; } .part code{ color:var(--gold); font-size:15px; } .part span{ color:#C9DAF8; font-size:15px; }
+  .stage{ margin:0 0 22px; }
+  .stage > h3{ margin:0 0 2px; font-size:21px; color:var(--navy); display:flex; gap:10px; align-items:baseline; }
+  .stage > h3 .n{ color:#fff; background:var(--navy); border-radius:999px; font-size:14px; padding:2px 10px; }
+  .stage > p{ margin:0 0 10px; color:var(--muted); font-size:15px; }
+  /* Each card wears its agent's colour: the stripe on the left, the tinted
+     header and the name, matching its box in the diagram. */
+  .seat{ background:var(--card); border:1px solid var(--rule); border-left:7px solid var(--b, var(--rule)); border-radius:12px; margin-bottom:12px; overflow:hidden; transition:box-shadow .3s, border-color .3s; }
+  .seat.active{ border-color:var(--c, var(--blue)); border-left-color:var(--b, var(--blue)); box-shadow:0 0 0 4px var(--t, var(--fill)); }
+  .seat > header{ display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid var(--rule); flex-wrap:wrap; background:var(--t, transparent); }
+  .seat h4{ margin:0; font-size:18px; color:var(--c, var(--navy)); }
+  .tag{ font-size:13px; padding:2px 9px; border-radius:999px; background:#fff; color:var(--muted-tint); border:1px solid rgba(22,40,63,.16); font-family:var(--mono); }
+  .tag.fam{ font-family:inherit; }
+  .state{ margin-left:auto; font-size:14px; font-weight:600; color:var(--muted-tint); }
+  .seat.active .state{ color:var(--c, var(--accent)); }
+  .badge{ font-weight:700; font-size:15px; padding:3px 12px; border-radius:8px; background:var(--navy); color:#fff; }
+  .badge:empty{ display:none; }
+  .badge.no{ background:var(--no); }
+  .grid{ display:grid; grid-template-columns: 1fr 1.35fr .95fr; }
+  .grid > div{ padding:10px 14px 12px; min-width:0; }
+  .grid > div + div{ border-left:1px solid var(--rule); }
+  .grid .instr{ background:var(--ground); }
+  .col-h{ font-size:12.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 6px; }
+  pre + .col-h, .data + .col-h, .tooldata + .col-h, .rules + .col-h, .txt + .col-h{ margin-top:12px; }
+  pre{ margin:0; white-space:pre-wrap; word-break:break-word; font:13.5px/1.5 var(--mono); color:var(--body);
+       max-height:240px; overflow:auto; }
+  .instr pre{ font:14px/1.5 system-ui, sans-serif; max-height:300px; }
+  .instr pre.src{ font:13px/1.45 var(--mono); background:#fff; border:1px solid var(--rule); border-radius:8px; padding:8px 10px; margin-bottom:8px; }
+  .data{ background:#fff; border:1px dashed var(--muted); border-radius:8px; padding:8px 10px; }
+  .toolnote{ font-size:13.5px; color:var(--muted); margin:0 0 4px; }
+  .toolnote.after{ margin:8px 0 0; }
+  /* The portfolio manager's count: plain Python, shown before the model's three columns. */
+  .precount{ display:grid; grid-template-columns: 1.9fr 1fr; border-bottom:1px solid var(--rule); background:var(--ground); }
+  .precount > div{ padding:10px 14px 12px; min-width:0; }
+  .precount > div + div{ border-left:1px solid var(--rule); }
+  .precount pre.src{ font:13px/1.45 var(--mono); background:#fff; border:1px dashed var(--muted); border-radius:8px; padding:8px 10px;
+                     white-space:pre; max-height:none; }
+  .precount pre.data{ font-size:14px; }
+  .toolnote code{ color:var(--c, var(--accent)); }
+  .out{ max-height:420px; overflow:auto; font-size:15.5px; }
+  .txt{ white-space:pre-wrap; word-break:break-word; }
+  .txt b{ color:var(--navy); }
+  .f{ margin:0 0 10px; }
+  .f .k{ display:block; font-size:12.5px; font-weight:700; letter-spacing:.03em; color:var(--c, var(--accent)); font-family:var(--mono); }
+  .f .v{ white-space:pre-wrap; word-break:break-word; }
+  .f .v.enum{ font-weight:700; color:var(--navy); font-size:17px; }
+  .caret::after{ content:"\258C"; color:var(--b, var(--blue)); animation:pulse .8s steps(1) infinite; }
+  .waiting{ color:#98A8BC; font-style:italic; }
+  .tools-list{ font-size:13.5px; color:var(--muted); margin-top:10px; }
+  .tools-list code{ color:var(--c, var(--accent)); }
+  table.checks{ border-collapse:collapse; width:100%; font-size:15px; margin-bottom:10px; }
+  table.checks td{ padding:6px 8px; border-bottom:1px solid var(--rule); vertical-align:top; }
+  .pass{ color:var(--ok); font-weight:700; } .fail{ color:var(--no); font-weight:700; }
+  tr.new{ animation:flash 1s; } @keyframes flash{ from{ background:var(--fill); } }
+
+  /* The veto check's card: dashed grey like every plain-Python part of the page. */
+  .handoff{ border:2px dashed var(--muted); border-radius:12px; margin:0 0 6px; background:#fff; font-size:17px;
+            display:grid; grid-template-columns:1.15fr 1fr; overflow:hidden; }
+  .handoff > div{ padding:14px 18px; min-width:0; }
+  .handoff > div + div{ border-left:1px dashed var(--muted); background:var(--ground); }
+  .handoff b.big{ font-size:22px; color:var(--navy); }
+  .handoff.veto b.big{ color:var(--no); }
+  .handoff small{ display:block; color:var(--muted); font-size:14px; margin-top:4px; }
+  .handoff .res{ margin:12px 0 0; font-size:16px; }
+  .verdict{ display:inline-block; font-weight:700; font-size:15px; padding:3px 12px; border-radius:8px; margin-right:10px; color:#fff; background:var(--ok); }
+  .verdict.stop{ background:var(--no); }
+  .handoff pre.src{ font:13px/1.45 var(--mono); background:#fff; border:1px solid var(--rule); border-radius:8px; padding:8px 10px; max-height:300px; }
+  /* Stage 2 after a veto: never called, so its cards fold to their title and fade. */
+  .skipped{ opacity:.45; }
+  .stage.skipped{ margin-bottom:10px; }
+  .stage.skipped > p, .stage.skipped .grid{ display:none; }
+  .stage.skipped .seat > header{ border-bottom:0; }
+
+  .final{ border-radius:14px; padding:22px 26px; margin:6px 0 30px; background:var(--card); border:2px solid var(--navy); }
+  .final .big{ font-size:30px; font-weight:800; color:var(--navy); font-family:var(--mono); }
+  .pair{ display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:12px; }
+  .dec{ border:1px solid var(--rule); border-radius:10px; padding:12px 16px; background:var(--ground); }
+  .dec .k{ display:block; font-size:13px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); }
+  .dec .v{ display:block; font-size:30px; font-weight:800; color:var(--navy); }
+  .dec small{ display:block; font-size:14px; color:var(--muted); margin-top:4px; white-space:pre-wrap; }
+  .dec.veto{ background:var(--no-fill); border-color:#E8B4B3; } .dec.veto .v{ color:var(--no); }
+  .dec.off .v{ color:var(--muted); }
+  .note{ margin-top:14px; font-size:16px; padding:10px 14px; border-left:4px solid var(--blue); background:var(--fill); border-radius:0 8px 8px 0; }
+  .final .small{ margin-top:12px; font-size:14px; color:var(--muted); }
+  .final a{ color:var(--accent); }
+  footer{ color:var(--muted); font-size:14px; padding:6px 0 30px; text-align:center; }
+
+  @media (max-width: 900px){
+    .grid, .pair, .handoff{ grid-template-columns:1fr; } .grid > div + div{ border-left:0; border-top:1px solid var(--rule); }
+    .handoff > div + div{ border-left:0; border-top:1px dashed var(--muted); }
+    .principles{ grid-template-columns:1fr; } .ask form{ flex-direction:column; } .go{ padding:12px; }
+    .wrap{ padding:0 16px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <h1>Chapter 8: Investment Committee + Adversarial Debate <span>live</span></h1>
+    <p>The LangGraph code of Chapter 8, <i>Building AI Agents for Finance</i>, run unchanged. For each node: the numbers its Python fetcher returns, the message its model receives, what the model writes, and its instructions. Educational, paper only: no order is ever placed.</p>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- ===== The architecture ================================================== -->
+  <section class="schema" aria-labelledby="schema-h">
+    <h2 id="schema-h">How the pipeline is built</h2>
+    <p class="lede">Two LangGraph state graphs, run one after the other. Stage 1 is the committee; stage 2 stress-tests its thesis with a debate. Between them, a check in plain Python: if the risk officer stopped the trade, the run ends there and stage 2 is never called. The node at work lights up during a run.</p>
+    <div class="schema-scroll"><svg id="diagram" viewBox="0 0 1760 384" role="img" aria-label="Diagram of the pipeline. Stage 1, investment_committee.py: a ticker, the yfinance data layer, four analysts in parallel, the portfolio manager, the risk officer, the committee decision. Then a veto check in plain Python: after a veto the run stops and stage 2 is not called. Stage 2, adversarial_debate.py: bull and bear in parallel on two model families, the devil's advocate, the judge, the final decision."></svg></div>
+    <div class="principles">
+      <div><b>Numbers in Python</b>Each analyst's figures come from a plain Python function, called before its model, so they are auditable and never invented. The portfolio manager's confidence is counted in Python too.</div>
+      <div><b>Model tiers</b>A cheaper model for high-volume work, stronger ones for the specialists, the strongest for the portfolio manager and the risk officer.</div>
+      <div><b>Two model families</b>The bull and the bear run on different providers, so their errors are not correlated and the debate does not collapse into agreement.</div>
+      <div class="limits"><b>A hard rule first</b>The risk officer checks volatility in plain Python before any model call. Its other rules are reviewed by a model. If it says no, the veto check stops the run before the debate.</div>
+    </div>
+  </section>
+
+  <!-- ===== The request ======================================================= -->
+  <section class="ask" aria-label="Run the pipeline">
+    <form id="form" autocomplete="off">
+      <input id="q" placeholder="A ticker, e.g. TSLA" aria-label="Ticker" maxlength="15" spellcheck="false">
+      <button class="go" id="go" type="submit">Run the pipeline</button>
+    </form>
+    <div class="row">
+      <span class="lbl">Try:</span>
+      <button class="chip" data-t="TSLA">TSLA (the chapter's default)</button>
+      <button class="chip" data-t="NVDA">NVDA</button>
+      <button class="chip" data-t="MSFT">MSFT</button>
+    </div>
+    <div class="row">
+      <span class="lbl">No key or no internet? Replay a recorded run:</span>
+      <select id="runs" aria-label="Recorded runs"><option value="">(none recorded yet)</option></select>
+      <button class="chip" id="replay" type="button">Replay</button>
+      <label class="follow"><input type="checkbox" id="follow" checked> Follow the node at work</label>
+    </div>
+    <div class="status" id="status" role="status"></div>
+  </section>
+
+  <!-- ===== The run =========================================================== -->
+  <section id="run" aria-label="The pipeline at work"></section>
+  <div id="final"></div>
+
+</main>
+<footer class="wrap">Educational exercise on paper. Not financial advice. The pipeline places no orders.</footer>
+
+<script>
+"use strict";
+// -------------------------------------------------------------------------
+// The two stages and their steps, in the order they run. Node ids are the
+// LangGraph node names in the chapter's build_committee() / build_debate().
+// -------------------------------------------------------------------------
+const PARTS = [
+  { title:"Stage 1: the investment committee", file:"investment_committee.py",
+    sub:"START fans out to four analysts; all four feed the portfolio manager; the risk officer has the stage's last word.",
+    steps:[
+      { id:"analysts", n:"1", title:"Four analysts, in parallel",
+        sub:"Same moment, separate nodes. Each first fetches its numbers with a plain Python function (yfinance), then asks its model for a short report that ends with one line Python can read, such as TILT=BEARISH. None sees the others' work.",
+        seats:["fundamentals","technicals","sentiment","macro"] },
+      { id:"pm", n:"2", title:"The portfolio manager",
+        sub:"First plain Python counts the four analysts' TILT lines: the count gives the lean and the CONFIDENCE, so no model adds them up. Then the model reads the four reports and the count, writes one thesis, and ends with a line Python can read: ACTION, CONFIDENCE and SIZE_PCT.",
+        seats:["portfolio_manager"] },
+      { id:"risk", n:"3", title:"The risk officer",
+        sub:"First a hard rule in plain Python, on prices it fetches again itself. If the rule passes, a model reviews the thesis against two more rules and replies APPROVED or REJECTED.",
+        seats:["risk_officer"] },
+    ]},
+  { title:"Stage 2: the adversarial debate", file:"adversarial_debate.py",
+    sub:"Called only if the risk officer let the trade through. Seeded with the committee's thesis and decision; its judge gives the pipeline's final verdict.",
+    steps:[
+      { id:"debate", n:"4", title:"Bull and bear, in parallel",
+        sub:"The same case file, opposite briefs, and two model families on purpose: two copies of one model make correlated errors.",
+        seats:["bull","bear"] },
+      { id:"devil", n:"5", title:"The devil's advocate",
+        sub:"Takes no side. Names the single weakest claim on each side.",
+        seats:["devil"] },
+      { id:"judge", n:"6", title:"The judge",
+        sub:"Weighs the bull, the bear and the critique. Its verdict may differ from the committee's.",
+        seats:["judge"] },
+    ]},
+];
+const STEPS = PARTS.flatMap(p => p.steps);
+const NAMES = { fundamentals:"Fundamentals analyst", technicals:"Technicals analyst", sentiment:"Sentiment analyst",
+  macro:"Macro analyst", portfolio_manager:"Portfolio manager", risk_officer:"Risk officer",
+  bull:"Bull", bear:"Bear", devil:"Devil's advocate", judge:"Judge" };
+const ANALYSTS = ["fundamentals","technicals","sentiment","macro"];
+
+let TEAM = {};          // node id -> {function, file, model, family, instructions, data, code}
+let seats = {};         // node id -> live state + DOM
+let source = null;      // the open event stream
+let flow = { vetoed:false, gate:false };   // this run: did the risk officer say no, did the veto check run
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const shortModel = m => String(m || "").replace(/-\d{8}$/, "");
+
+// The models write Markdown. Show the few marks they use, nothing more.
+function md(text){
+  return esc(text)
+    .replace(/^#{1,6}\s*(.+)$/gm, "<b>$1</b>")
+    .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
+    .replace(/^(\s*)[-*]\s+/gm, "$1&bull; ");
+}
+
+// -------------------------------------------------------------------------
+// The architecture diagram (drawn once, lit up during a run)
+// -------------------------------------------------------------------------
+function drawDiagram(){
+  const m = id => shortModel(TEAM[id]?.model) || "model";
+  const fam = id => TEAM[id]?.family ? `${m(id)}|${TEAM[id].family}` : m(id);
+  const N = [
+    ["you",           16, 150,  76,  64, "You", "a ticker", "io"],
+    ["data",         114,  40, 104, 272, "yfinance", "plain Python|no AI|called before|the model", "code"],
+    ["fundamentals", 246,  40, 164,  56, "Fundamentals", m("fundamentals"), ""],
+    ["technicals",   246, 112, 164,  56, "Technicals", m("technicals"), ""],
+    ["sentiment",    246, 184, 164,  56, "Sentiment", m("sentiment"), ""],
+    ["macro",        246, 256, 164,  56, "Macro", m("macro"), ""],
+    ["portfolio_manager", 440, 150, 164, 64, "Portfolio manager", m("portfolio_manager"), ""],
+    ["risk_officer", 630, 126, 156, 112, "Risk officer", `hard rule (Python)|then ${m("risk_officer")}|can VETO`, "risk"],
+    ["committee",    810, 150, 128,  64, "Committee", "decision + thesis", "io"],
+    // Between the two stages: the veto check of run_pipeline(), and where a veto ends the run.
+    ["gate",         964, 150, 116,  64, "Veto check", "plain Python|no AI", "code"],
+    ["stop",         978, 292,  88,  50, "STOP", "no debate", "stop"],
+    ["bull",        1134,  84, 148,  64, "Bull", fam("bull"), ""],
+    ["bear",        1134, 216, 148,  64, "Bear", fam("bear"), ""],
+    ["devil",       1310, 150, 150,  64, "Devil's advocate", m("devil"), ""],
+    ["judge",       1486, 150, 128,  64, "Judge", m("judge"), ""],
+    ["final",       1640, 150, 100,  64, "Final", "judge's verdict", "io"],
+  ];
+  const STAGE2 = ["bull","bear","devil","judge","final"];
+  const box = {}; N.forEach(n => box[n[0]] = n);
+  const R = id => { const b = box[id]; return [b[1] + b[3], b[2] + b[4]/2]; };
+  const L = id => { const b = box[id]; return [b[1], b[2] + b[4]/2]; };
+  const mid = id => box[id][1] + box[id][3]/2;     // a box's centre, left to right
+  const bottom = id => box[id][2] + box[id][4];
+  const line = (a, b, cls="edge") => `<path class="${cls}" marker-end="url(#arr)" d="M${a[0]} ${a[1]} L${b[0]-2} ${b[1]}"/>`;
+  const head = (id, colour) => `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="${colour}"/></marker>`;
+
+  // Stage 1: its frame, its arrows, its labels.
+  let s1 = `<rect class="group" x="4" y="6" width="950" height="372" rx="14"/><text class="gtitle" x="20" y="368">STAGE 1 - investment_committee.py</text>`;
+  s1 += line(R("you"), L("data"));
+  ANALYSTS.forEach(a => { s1 += line([R("data")[0], box[a][2] + 28], L(a)); s1 += line(R(a), L("portfolio_manager")); });
+  s1 += line(R("portfolio_manager"), L("risk_officer")); s1 += line(R("risk_officer"), L("committee"));
+  // The risk officer calls compute_indicators() again: fresh prices, not the analysts' words.
+  const dx = mid("data"), rx = mid("risk_officer");
+  s1 += `<path class="edge dash" marker-end="url(#arr)" d="M${dx} ${bottom("data")} C ${dx} 346, ${rx} 346, ${rx} ${bottom("risk_officer") + 2}"/>`;
+  s1 += `<text class="glabel muted" x="${(dx + rx) / 2}" y="356" text-anchor="middle">the risk officer fetches the prices again itself</text>`;
+  s1 += `<text class="glabel" x="${mid("fundamentals")}" y="30" text-anchor="middle">4 analysts, in parallel</text>`;
+
+  // Between the stages: the veto check. One way out leads to stage 2, the other to STOP.
+  const gx = mid("gate");
+  let gate = line(R("committee"), L("gate"));
+  gate += `<path class="edge veto" marker-end="url(#arr-no)" d="M${gx} ${bottom("gate")} L${gx} ${box.stop[2] - 2}"/>`;
+  gate += `<text class="glabel no" x="${gx + 9}" y="${(bottom("gate") + box.stop[2]) / 2 + 4}">veto</text>`;
+  gate += `<text class="gtitle" x="${gx}" y="368" text-anchor="middle">run_pipeline()</text>`;
+
+  // Stage 2: drawn as one group, so it can fade as a whole when the veto check stops the run.
+  let s2 = `<rect class="group" x="1090" y="6" width="666" height="372" rx="14"/><text class="gtitle" x="1106" y="368">STAGE 2 - adversarial_debate.py</text>`;
+  s2 += line(R("gate"), L("bull")); s2 += line(R("gate"), L("bear"));
+  s2 += line(R("bull"), L("devil")); s2 += line(R("bear"), L("devil"));
+  s2 += line(R("devil"), L("judge")); s2 += line(R("judge"), L("final"));
+  s2 += `<text class="glabel" x="${mid("bull")}" y="72" text-anchor="middle">2 model families, in parallel</text>`;
+
+  const nodes = { s1:"", gate:"", s2:"" };
+  N.forEach(([id,x,y,w,h,t,sub,kind]) => {
+    const lines = sub.split("|");
+    const top = y + h/2 - (lines.length * 8) + 2;
+    // An agent (one of the ten in NAMES) gets its own colour: data-agent picks
+    // it up from the colour table in the styles, and a stripe is drawn on the
+    // left edge, following the box's rounded corners.
+    const agent = id in NAMES;
+    const cx = x + w/2 + (agent ? 3 : 0);   // text centred in what the stripe leaves
+    let g = `<g class="node ${kind}" id="n-${id}"${agent ? ` data-agent="${id}"` : ""}><rect class="box" x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>`;
+    if (agent) g += `<path class="band" d="M${x+8} ${y+.2} A10 10 0 0 0 ${x} ${y+10} V${y+h-10} A10 10 0 0 0 ${x+8} ${y+h-.2} Z"/>`;
+    g += `<circle class="dot" cx="${x+w-11}" cy="${y+11}" r="5"/>`;
+    g += `<text class="t" x="${cx}" y="${top}" text-anchor="middle">${esc(t)}</text>`;
+    lines.forEach((l, i) => g += `<text class="s" x="${cx}" y="${top + 17 + i*16}" text-anchor="middle">${esc(l)}</text>`);
+    nodes[STAGE2.includes(id) ? "s2" : (id === "gate" || id === "stop") ? "gate" : "s1"] += g + `</g>`;
+  });
+  $("#diagram").innerHTML = `<defs>${head("arr", "#8FA6C4")}${head("arr-no", "#B3312F")}</defs>`
+    + s1 + `<g class="s2">${s2}${nodes.s2}</g>` + gate + nodes.s1 + nodes.gate;
+}
+function lightNode(id, state){
+  const g = document.getElementById("n-" + id); if (!g) return;
+  g.classList.remove("active","done");
+  if (state) g.classList.add(state);
+}
+function resetDiagram(){
+  document.querySelectorAll(".node").forEach(g => g.classList.remove("active","done","veto"));
+  $("#diagram").classList.remove("stopped");
+}
+
+// -------------------------------------------------------------------------
+// The node cards
+// -------------------------------------------------------------------------
+function instructionsHTML(id, m){
+  const data = (m.data || []).map(d => `<code>${esc(d.name)}(ticker)</code>${d.description ? ": " + esc(d.description) : ""}`).join("<br>");
+  if (id === "risk_officer" && m.code){
+    return `<p class="col-h">Its rules, as written in the code</p>
+      <pre class="src">${esc(m.code[0] || "")}</pre>
+      <p class="col-h">Then its model is told</p><pre>${esc(m.instructions)}</pre>
+      <p class="col-h">Then Python reads the reply</p><pre class="src">${esc(m.code.slice(1).join("\n") || "")}</pre>
+      ${data ? `<div class="tools-list"><b>Its data, fetched in Python</b><br>${data}</div>` : ""}`;
+  }
+  return `<p class="col-h">Its instructions (system prompt)</p><pre>${esc(m.instructions)}</pre>
+    ${data ? `<div class="tools-list"><b>Its data, fetched in Python before the model is called</b><br>${data}</div>` : ""}`;
+}
+
+// The veto check between the two stages. It is not a node of either graph:
+// it is plain Python in run_pipeline(), shown here as the code itself.
+function gateHTML(){
+  const code = (TEAM.gate?.code || []).join("\n\n");
+  return `<div class="stage" id="stage-gate">
+    <h3><span class="n">Check</span>The veto check, between the two stages</h3>
+    <p>Plain Python in run_pipeline(), no AI. If the risk officer stopped the trade, by its hard rule or by its model review, the run ends here and the debate is never called.</p>
+    <div class="handoff" id="handoff">
+      <div id="gate-out"><span class="waiting">Not reached yet.</span></div>
+      <div><p class="col-h">The check, as written in the code</p>${code ? `<pre class="src">${esc(code)}</pre>`
+        : `<span class="waiting">The code of this run has no veto check: its debate always runs.</span>`}</div>
+    </div>
+  </div>`;
+}
+
+// The veto check said stop: stage 2 was never called. Show it that way.
+function skipStage2(){
+  $("#diagram").classList.add("stopped"); lightNode("stop", "done");
+  $("#part-2")?.classList.add("skipped");
+  PARTS[1].steps.forEach(st => {
+    $("#stage-" + st.id).classList.add("skipped");
+    st.seats.forEach(id => setState(id, "", "Not run"));
+  });
+}
+
+function buildCards(){
+  const run = $("#run"); run.innerHTML = ""; seats = {};
+  for (const part of PARTS){
+    run.insertAdjacentHTML("beforeend", `<div class="part" id="part-${PARTS.indexOf(part) + 1}"><b>${esc(part.title)}</b><code>${esc(part.file)}</code><span>${esc(part.sub)}</span></div>`);
+    for (const st of part.steps){
+      const sec = document.createElement("div");
+      sec.className = "stage"; sec.id = "stage-" + st.id;
+      sec.innerHTML = `<h3><span class="n">Step ${st.n}</span>${esc(st.title)}</h3><p>${esc(st.sub)}</p>`;
+      for (const id of st.seats){
+        const m = TEAM[id] || { function:id, model:"", family:"", instructions:"", data:[] };
+        const card = document.createElement("article");
+        card.className = "seat";
+        card.dataset.agent = id;      // picks up the agent's colour, as in the diagram
+        card.id = "seat-" + id;
+        card.innerHTML = `
+          <header><h4>${esc(NAMES[id] || id)}</h4><span class="tag">def ${esc(m.function)}()</span>
+            <span class="tag">${esc(shortModel(m.model))}</span>${m.family ? `<span class="tag fam">${esc(m.family)}</span>` : ""}
+            <span class="badge"></span><span class="state">Waiting</span></header>
+          ${m.count ? `<div class="precount">
+            <div><p class="col-h">First, plain Python counts the analysts' tilts (no AI)</p><pre class="src">${esc(m.count)}</pre></div>
+            <div><p class="col-h">The count in this run</p><p class="toolnote">calls <code>count_tilts(state)</code>, before the model</p><pre class="data waiting">Not started yet.</pre>
+              <p class="toolnote after">The model receives this result with the four reports. Python then writes this confidence into the model's last line.</p></div>
+          </div>` : ""}
+          <div class="grid">
+            <div><div class="tooldata"></div><p class="col-h">Input: the message its model receives</p><pre class="in waiting">Not started yet.</pre></div>
+            <div><p class="col-h">Output: what it writes into the state</p><div class="out"><div class="rules"></div><div class="txt"><span class="waiting">Not started yet.</span></div></div></div>
+            <div class="instr">${instructionsHTML(id, m)}</div>
+          </div>`;
+        sec.appendChild(card);
+        seats[id] = { card, text:"", vol:null, gotData:false };
+      }
+      run.appendChild(sec);
+      if (st.id === "risk") run.insertAdjacentHTML("beforeend", gateHTML());
+    }
+  }
+}
+function setState(id, cls, label){
+  const s = seats[id]; if (!s) return;
+  s.card.classList.remove("active","done");
+  if (cls) s.card.classList.add(cls);
+  s.card.querySelector(".state").textContent = label;
+}
+function follow(el){ if ($("#follow").checked && el) el.scrollIntoView({ behavior:"smooth", block:"start" }); }
+function setBadge(id, text, refusal){
+  const b = seats[id]?.card.querySelector(".badge"); if (!b) return;
+  b.textContent = text || ""; b.classList.toggle("no", !!refusal);
+}
+
+// A badge read from the model's own text, for the room only: the decisions
+// themselves come from the chapter's code (final_decision in the state).
+function readBadge(id, text){
+  const T = String(text || "");
+  const last = re => { const all = [...T.toUpperCase().matchAll(re)]; return all.length ? all[all.length-1][1] : ""; };
+  if (id === "fundamentals" || id === "technicals") return last(/\b(BULLISH|NEUTRAL|BEARISH)\b/g);
+  if (id === "sentiment") return last(/\b(POSITIVE|MIXED|NEGATIVE)\b/g);
+  if (id === "portfolio_manager"){
+    const a = T.match(/ACTION\s*=\s*(BUY|HOLD|SELL)/i), c = T.match(/CONFIDENCE\s*=\s*(\d+)/i), z = T.match(/SIZE_PCT\s*=\s*([\d.]+)/i);
+    return a ? `${a[1].toUpperCase()}${z ? " " + z[1] + "%" : ""}${c ? ", conf " + c[1] : ""}` : "";
+  }
+  if (id === "bull" || id === "bear"){ const c = T.match(/_CONVICTION\s*=\s*(\d+)/i); return c ? `conviction ${c[1]}` : ""; }
+  return "";
+}
+const isRefusal = d => /^HOLD \(risk/i.test(String(d || ""));
+
+// Python's numbers, one per line, rounded for the eye (the model gets them raw).
+function showData(out){
+  const fmt = v => typeof v === "number" && !Number.isInteger(v) ? String(Number(v.toPrecision(5)))
+    : v === null ? "None"
+    : typeof v === "object" ? Object.entries(v).map(([k, x]) => `${k} ${x}`).join(", ")   // the count's tilts
+    : String(v);
+  if (Array.isArray(out)) return out.length ? out.join("\n") : "(no headlines)";
+  if (out && typeof out === "object") return Object.entries(out).map(([k,v]) => `${k}: ${fmt(v)}`).join("\n");
+  return String(out);
+}
+
+// -------------------------------------------------------------------------
+// Events from the server, one at a time, as the pipeline works
+// -------------------------------------------------------------------------
+const STEP_OF = {}; STEPS.forEach(st => st.seats.forEach(s => STEP_OF[s] = st.id));
+
+function onEvent(e){
+  const s = seats[e.seat];
+  switch (e.type){
+    case "team":
+      TEAM = Object.fromEntries(e.seats.map(x => [x.id, x]));
+      drawDiagram(); lightNode("you", "done"); buildCards(); break;
+    case "stage":
+      status(e.stage === "committee" ? "Stage 1: the committee is in session." : "Stage 2: the debate starts from the committee's thesis.");
+      // The debate starts although the risk officer said no: the code of this
+      // run had no veto check (a run recorded before the check was added).
+      if (e.stage === "debate" && flow.vetoed && !flow.gate && $("#gate-note"))
+        $("#gate-note").textContent = "The code of this run had no veto check: the debate ran although the risk officer had stopped the trade. With the check, the pipeline stops here.";
+      break;
+    case "seat_start": {
+      setState(e.seat, "active", ANALYSTS.includes(e.seat) || e.seat === "risk_officer" ? "Fetching data" : "Reading the state");
+      lightNode(e.seat, "active");
+      s.text = "";
+      s.card.querySelector(".txt").innerHTML = `<span class="waiting">Waiting for the model's first words...</span>`;
+      const step = STEPS.find(x => x.id === STEP_OF[e.seat]);
+      if (step.seats[0] === e.seat) follow($("#stage-" + step.id));
+      break; }
+    case "tool_call": {
+      // A title means the portfolio manager's count: it has its own band in the card.
+      const band = e.title && s.card.querySelector(".precount .data");
+      if (band){ band.classList.remove("waiting"); band.textContent = "counting..."; s.resultBox = band; break; }
+      s.card.querySelector(".tooldata").insertAdjacentHTML("beforeend",
+        `<p class="col-h">${esc(e.title || "Data from plain Python (no AI)")}</p><p class="toolnote">calls <code>${esc(e.tool)}(${esc(e.args)})</code></p><pre class="data">fetching...</pre>`);
+      s.resultBox = null;
+      if (!e.title) lightNode("data", "active");
+      break; }
+    case "tool_result": {
+      const pres = s.card.querySelectorAll(".tooldata .data");
+      (s.resultBox || pres[pres.length - 1]).textContent = showData(e.output);
+      s.resultBox = null;
+      if (e.seat === "risk_officer" && e.output && typeof e.output.vol_30d_annualized === "number") s.vol = e.output.vol_30d_annualized;
+      s.gotData = true;
+      if (ANALYSTS.every(a => seats[a].gotData)) lightNode("data", "done");
+      break; }
+    case "llm_start": {
+      setState(e.seat, "active", "Thinking");
+      const pre = s.card.querySelector(".in"); pre.classList.remove("waiting"); pre.textContent = e.input;
+      break; }
+    case "risk_rule": {
+      const vol = s.vol === null ? "" : `Realized 30-day volatility ${(s.vol * 100).toFixed(1)}%. `;
+      s.card.querySelector(".rules").insertAdjacentHTML("beforeend",
+        `<table class="checks"><tbody><tr class="new"><td class="${e.passed ? "pass" : "fail"}">${e.passed ? "PASS" : "VETO"}</td>
+         <td><b>Hard rule (plain Python)</b><br>${e.passed ? esc(vol) + "The rule did not fire, so the model review runs." : esc(e.detail) + " No model is called."}</td></tr></tbody></table>`);
+      if (!e.passed){ s.card.querySelector(".in").textContent = "No model call: the hard rule decided."; s.card.querySelector(".in").classList.remove("waiting"); }
+      break; }
+    case "delta": {
+      s.text += e.text; setState(e.seat, "active", "Writing");
+      const t = s.card.querySelector(".txt");
+      t.innerHTML = `<div class="f"><span class="k">the model's reply, streaming</span><span class="v caret">${md(s.text)}</span></div>`;
+      const out = s.card.querySelector(".out"); out.scrollTop = out.scrollHeight;
+      const b = readBadge(e.seat, s.text); if (b) setBadge(e.seat, b);
+      break; }
+    case "seat_done": {
+      const o = e.output || {};
+      s.card.querySelector(".txt").innerHTML = Object.entries(o).map(([k, v]) =>
+        `<div class="f"><span class="k">state["${esc(k)}"]</span><span class="v${k === "final_decision" ? " enum" : ""}">${k === "final_decision" ? esc(v) : md(v)}</span></div>`).join("");
+      if (o.final_decision !== undefined){
+        const conf = e.seat === "judge" ? (String(o.judge_verdict || "").match(/CONFIDENCE\s*=\s*(\d+)/i) || [])[1] : null;
+        setBadge(e.seat, o.final_decision + (conf ? `, conf ${conf}` : ""), isRefusal(o.final_decision));
+        if (e.seat === "risk_officer" && isRefusal(o.final_decision)) document.getElementById("n-risk_officer").classList.add("veto");
+      } else {
+        const b = readBadge(e.seat, Object.values(o).join("\n")); if (b) setBadge(e.seat, b);
+      }
+      setState(e.seat, "done", "Done"); lightNode(e.seat, "done");
+      break; }
+    case "committee": {
+      flow.vetoed = isRefusal(e.decision);
+      $("#handoff").classList.toggle("veto", flow.vetoed);
+      $("#gate-out").innerHTML = `Committee decision (state["final_decision"]): <b class="big">${esc(e.decision)}</b>
+        <small id="gate-note">Handed to stage 2 with the portfolio manager's thesis, exactly as run_pipeline() does.</small>`;
+      lightNode("committee", "done");
+      break; }
+    case "gate": {   // the veto check has run: stop here, or go on to stage 2
+      flow.gate = true;
+      lightNode("gate", "done");
+      $("#gate-note")?.remove();
+      $("#gate-out").insertAdjacentHTML("beforeend", e.blocked
+        ? `<p class="res"><span class="verdict stop">STOP</span>The risk officer stopped the trade, so the pipeline ends here. Stage 2 is not called: no bull, no bear, no devil's advocate, no judge.</p>`
+        : `<p class="res"><span class="verdict">PASS</span>The risk officer let the trade through. Stage 2 starts from this decision and the portfolio manager's thesis.</p>`);
+      if (e.blocked) skipStage2();
+      break; }
+    case "final": showFinal(e); if (!e.stopped) lightNode("final", "done"); break;
+    case "error": status("Problem: " + e.message, true); break;
+    case "end": stop(); break;
+  }
+}
+
+function showFinal(e){
+  const veto = isRefusal(e.committee);
+  const stopped = !!e.stopped;            // the veto check ended the run after stage 1
+  const conf = (String(e.judge_verdict || "").match(/CONFIDENCE\s*=\s*(\d+)/i) || [])[1];
+  const rationale = (String(e.judge_verdict || "").match(/RATIONALE\s*=\s*([\s\S]+)/i) || [])[1] || "";
+  const unchecked = veto && !stopped;     // a veto, and the debate ran anyway: code without the check
+  const stage2 = stopped
+    ? `<div class="dec off"><span class="k">Stage 2: the debate</span><span class="v">NOT RUN</span><small>The veto check stopped the pipeline after stage 1. No bull, bear, devil's advocate or judge was called.</small></div>`
+    : `<div class="dec"><span class="k">Stage 2: the debate's judge says</span><span class="v">${esc(e.judge)}</span><small>${conf ? "Confidence " + esc(conf) + ". " : ""}${esc(rationale.trim())}</small></div>`;
+  $("#final").innerHTML = `<div class="final">
+    <div class="big">${esc(e.ticker)}</div>
+    <div class="pair">
+      <div class="dec${veto ? " veto" : ""}"><span class="k">Stage 1: the committee said</span><span class="v">${esc(e.committee)}</span><small>Risk officer: ${esc(e.risk_verdict)}</small></div>
+      ${stage2}
+    </div>
+    ${unchecked ? `<div class="note">The code of this run had no veto check between the stages: the debate ran although the risk officer had stopped the trade. With the check (risk_blocked() in run_pipeline()), the pipeline stops after stage 1 and the judge is never asked.</div>` : ""}
+    <div class="small">Every node's full text is in <a href="/report" target="_blank">report.md</a> (live runs). Educational, paper only: no order was placed.</div>
+  </div>`;
+  if (stopped){
+    follow($("#stage-gate"));
+    status("Pipeline stopped after stage 1: the risk officer stopped the trade, so the debate was not called.");
+  } else {
+    follow($("#final"));
+    status("Pipeline finished.");
+  }
+}
+
+// -------------------------------------------------------------------------
+// Starting and stopping a run
+// -------------------------------------------------------------------------
+function status(msg, err){ const el = $("#status"); el.textContent = msg; el.className = "status" + (err ? " err" : ""); }
+function busy(on){ $("#go").disabled = on; $("#replay").disabled = on; document.querySelectorAll(".chip[data-t]").forEach(b => b.disabled = on); }
+function stop(){ if (source){ source.close(); source = null; } busy(false); loadRuns(); }
+
+function start(url, msg){
+  if (source) return;
+  flow = { vetoed:false, gate:false };
+  buildCards(); resetDiagram(); $("#final").innerHTML = "";
+  status(msg); busy(true); lightNode("you", "done");
+  source = new EventSource(url);
+  source.onmessage = m => onEvent(JSON.parse(m.data));
+  // Never let the browser reconnect on its own: that would start a new run.
+  source.onerror = () => { if (source){ status("Connection to the server lost. Is server.py still running?", true); stop(); } };
+}
+function live(ticker){ ticker = ticker.trim().toUpperCase(); if (ticker) start("/live?" + new URLSearchParams({ ticker }), `Running the pipeline on ${ticker}: up to 9 model calls, about a minute. A veto ends it after stage 1.`); }
+
+$("#form").addEventListener("submit", ev => { ev.preventDefault(); live($("#q").value); });
+document.querySelectorAll(".chip[data-t]").forEach(b => b.addEventListener("click", () => { $("#q").value = b.dataset.t; live(b.dataset.t); }));
+$("#replay").addEventListener("click", () => {
+  const f = $("#runs").value; if (!f) return;
+  start("/replay?" + new URLSearchParams({ file: f }), "Replaying a recorded run, at the pace it really happened.");
+});
+
+async function loadRuns(){
+  try {
+    const runs = await (await fetch("/api/runs")).json();
+    const sel = $("#runs"), keep = sel.value;
+    sel.innerHTML = runs.length ? runs.map(r =>
+      `<option value="${esc(r.file)}">${esc(r.ticker)} - committee ${esc(r.committee)}, ${r.judge ? "judge " + esc(r.judge) : "debate not run"} - ${esc(r.recorded)}</option>`).join("")
+      : `<option value="">(none recorded yet)</option>`;
+    if (keep) sel.value = keep;
+  } catch(e){}
+}
+
+(async function init(){
+  // Draw at once; the team sheet can take a few seconds on the server's first call.
+  drawDiagram(); buildCards(); loadRuns();
+  try {
+    const team = await (await fetch("/api/team")).json();
+    TEAM = Object.fromEntries(team.map(x => [x.id, x]));
+  } catch(e){
+    status("Start the server first: python server.py (this page cannot run the pipeline on its own).", true);
+  }
+  if (!source){ drawDiagram(); buildCards(); }
+})();
+</script>
+</body>
+</html>

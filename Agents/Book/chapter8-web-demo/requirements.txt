@@ -1,0 +1,8 @@
+# The packages the two chapter files need.
+# The web server itself uses only Python's standard library.
+langgraph>=0.2.50
+langchain-anthropic>=0.3.0
+langchain-openai>=0.3.0
+langchain-core>=0.3.0
+yfinance>=0.2.40
+python-dotenv>=1.0.1
